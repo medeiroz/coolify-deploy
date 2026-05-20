@@ -1,0 +1,53 @@
+node_modules
+npm-debug.log
+.yarn-integrity
+.pnpm-debug.log
+
+# Build outputs
+# dist is needed for CI builds (copied from artifact)
+.astro
+
+# Environment variables (will be passed via build args if needed)
+.env
+.env.local
+.env.*.local
+
+# Git
+.git
+.gitignore
+
+# Documentation
+README.md
+CHANGELOG.md
+LICENSE
+docs/
+.docs/
+
+# IDE and editors
+.vscode
+.idea
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# CI/CD
+.github
+
+# Docker files themselves (not needed in context)
+Dockerfile*
+docker-compose*
+.dockerignore
+
+# Test files (none in this project, but good practice)
+*.test.*
+*.spec.*
+coverage/
+
+# AI
+.agents
+.claude
+skills-lock.json

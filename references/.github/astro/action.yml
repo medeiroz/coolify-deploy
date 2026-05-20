@@ -1,0 +1,54 @@
+name: "Astro Build"
+description: "Build Astro site with image cache support"
+
+inputs:
+  node-version:
+    description: "The node version to use"
+    required: false
+    default: "24"
+  cache:
+    description: "Enable Astro cache to speed up subsequent builds"
+    required: false
+    default: "true"
+  cache-dir:
+    description: "Path to the Astro cache directory"
+    required: false
+    default: ".astro/cache"
+  build-cmd:
+    description: "The command used to build the site"
+    required: false
+    default: "npm run build"
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@v6
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: "npm"
+
+    - name: Install dependencies
+      shell: bash
+      run: npm ci
+
+    - name: Restore Astro cache
+      if: ${{ inputs.cache == 'true' }}
+      id: astro-cache-restore
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ inputs.cache-dir }}
+        key: astro-cache-${{ runner.os }}-${{ github.sha }}
+        restore-keys: |
+          astro-cache-${{ runner.os }}-
+
+    - name: Build site
+      shell: bash
+      run: ${{ inputs.build-cmd }}
+
+    - name: Save Astro cache
+      if: ${{ inputs.cache == 'true' && steps.astro-cache-restore.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@v5
+      with:
+        path: ${{ inputs.cache-dir }}
+        key: ${{ steps.astro-cache-restore.outputs.cache-primary-key }}

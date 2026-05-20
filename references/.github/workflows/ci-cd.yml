@@ -1,0 +1,146 @@
+name: CI/CD
+
+permissions:
+  contents: read
+  packages: write
+
+on:
+  push:
+    branches: [ clients/{cliente} ]
+  pull_request:
+    branches: [ clients/{cliente} ]
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  HEALTHCHECK_URL: https://{cliente}.medeiroz.com/
+  COOLIFY_API_URL: https://coolify.medeiroz.com/api/v1
+  COOLIFY_APP_UUID: <uuid-from-coolify>
+
+jobs:
+  code_quality:
+    name: Code Quality
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - run: npm ci
+      - run: npm run check
+
+  build:
+    name: Build Site
+    needs: code_quality
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Build Astro site
+        uses: ./.github/astro
+        with:
+          cache-dir: .astro/cache
+        env:
+          NODE_ENV: production
+          ASTRO_TELEMETRY_DISABLED: 1
+
+      - name: Pre-compress static assets
+        run: |
+          find dist -type f \( \
+            -name '*.html' \
+            -o -name '*.js' \
+            -o -name '*.css' \
+            -o -name '*.svg' \
+            -o -name '*.json' \
+            -o -name '*.xml' \
+            -o -name '*.txt' \
+            -o -name '*.ico' \
+          \) -print0 | xargs -0 -P$(nproc) -I{} sh -c 'gzip -k9 "$1" && touch -r "$1" "$1.gz"' _ {}
+
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          retention-days: 1
+
+  build_image:
+    name: Build Image
+    needs: build
+    if: github.event_name == 'push'
+    environment: PROD
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Download dist artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        name: Generate image metadata
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=sha,prefix=sha-,format=short
+            type=raw,value=clients-{cliente}
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy
+    environment: PROD
+    needs: build_image
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy
+        id: deploy
+        uses: medeiroz/coolify-github-actions/deploy@v1
+        with:
+          api_url: ${{ env.COOLIFY_API_URL }}
+          token: ${{ secrets.COOLIFY_TOKEN }}
+          app_uuid: ${{ env.COOLIFY_APP_UUID }}
+
+      - name: Wait deploy
+        uses: medeiroz/coolify-github-actions/wait@v1
+        with:
+          api_url: ${{ env.COOLIFY_API_URL }}
+          token: ${{ secrets.COOLIFY_TOKEN }}
+          app_uuid: ${{ env.COOLIFY_APP_UUID }}
+          deployment_uuid: ${{ steps.deploy.outputs.deployment_uuid }}
+          timeout_minutes: 10
+
+      - name: Healthcheck
+        uses: jtalk/url-health-check-action@v5
+        with:
+          url: ${{ env.HEALTHCHECK_URL }}
+          max-attempts: 10
+          retry-delay: 5s
